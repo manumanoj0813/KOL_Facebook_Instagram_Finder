@@ -1,9 +1,10 @@
 /**
  * NotifyMe Facebook / Instagram Posts - Apify actor entry point.
  *
- * Reads the KOL roster tab of a Google Sheet, runs six Google searches per KOL
+ * Reads the KOL roster tab of a Google Sheet, runs Google searches per KOL
  *   "Name" Facebook / "Name", MD Facebook / "Name", DR Facebook
  *   "Name" Instagram / "Name", MD Instagram / "Name", DR Instagram
+ * plus auto-generated ones (name variants, affiliation, specialty from the roster)
  * and writes only Facebook / Instagram POST links to the "Facebook_Instagram" tab.
  * Profile links (and other non-post Facebook / Instagram pages) go to
  * "Facebook_Instagram_Rejected"; links on any other website are rejected.
@@ -45,6 +46,8 @@ try {
     const KOL_CONCURRENCY = clampInt(input.kolConcurrency, 2, 1, 10);
     const KOL_LIMIT = Math.max(0, Math.floor(Number(input.kolLimit) || 0));
     const VERIFY_POSTS = input.verifyPosts !== false;
+    const AUTO_SEARCH_STRINGS = input.autoSearchStrings !== false;
+    const MAX_SEARCHES_PER_KOL = clampInt(input.maxSearchesPerKol, 20, 6, 60);
     const PAGE_CONCURRENCY = clampInt(input.pageConcurrency, 5, 1, 20);
 
     const DATE_WINDOW = resolveDateWindow(input.startDate, input.endDate);
@@ -60,6 +63,7 @@ try {
     console.log(`Posts tab: ${POSTS_SHEET} | rejected tab: ${REJECTED_SHEET}`);
     console.log(`Google actor: ${GOOGLE_ACTOR_ID} | results per search: ${RESULTS_PER_SEARCH} | ${COUNTRY_CODE}/${LANGUAGE_CODE}`);
     console.log(`Search concurrency: ${SERP_CONCURRENCY} | KOL concurrency: ${KOL_CONCURRENCY}`);
+    console.log(`Search strings: ${AUTO_SEARCH_STRINGS ? `AUTO - 6 main + name variants / affiliation / specialty, max ${MAX_SEARCHES_PER_KOL} per KOL` : 'the 6 main searches only'}`);
     console.log(`Open each post and check the KOL name: ${VERIFY_POSTS ? `YES (${PAGE_CONCURRENCY} pages at a time)` : 'NO'}`);
 
     // proxy for opening the posts (Facebook / Instagram block datacenter IPs quickly - residential works best)
@@ -87,7 +91,7 @@ try {
         console.log(`[INPUT] kolLimit=${KOL_LIMIT}: running the first ${KOL_LIMIT} of ${kols.length} KOLs (test run).`);
         kols.splice(KOL_LIMIT);
     }
-    console.log(`[INPUT] ${kols.length} KOL(s) | 6 searches each`);
+    console.log(`[INPUT] ${kols.length} KOL(s)`);
 
     const totals = await runFacebookInstagramSearch({
         kols,
@@ -105,7 +109,9 @@ try {
         dateWindow: DATE_WINDOW,
         verifyPosts: VERIFY_POSTS,
         pageConcurrency: PAGE_CONCURRENCY,
-        newProxyUrl
+        newProxyUrl,
+        autoSearchStrings: AUTO_SEARCH_STRINGS,
+        maxSearchesPerKol: MAX_SEARCHES_PER_KOL
     });
 
     console.log('============================================================');

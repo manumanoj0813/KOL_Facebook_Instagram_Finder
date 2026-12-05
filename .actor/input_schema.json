@@ -30,6 +30,20 @@
             "dateType": "absolute",
             "description": "Last day of the week to search (YYYY-MM-DD). Posts dated outside Start - End are rejected."
         },
+        "autoSearchStrings": {
+            "title": "Auto search strings",
+            "type": "boolean",
+            "default": true,
+            "description": "On: besides the 6 main searches, searches are generated from the roster row - other name forms (First M. Last, Name 1/2/3, nicknames like Bob for Robert), affiliation and specialty. Off: only the 6 main searches."
+        },
+        "maxSearchesPerKol": {
+            "title": "Max searches per KOL",
+            "type": "integer",
+            "default": 20,
+            "minimum": 6,
+            "maximum": 60,
+            "description": "Upper limit of searches per KOL when Auto search strings is on (the 6 main searches always run)."
+        },
         "verifyPosts": {
             "title": "Open each post and check the KOL name",
             "type": "boolean",

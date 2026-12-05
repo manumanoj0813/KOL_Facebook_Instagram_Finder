@@ -17,6 +17,8 @@
  *   NOT_OPENED    - the post could not be read (login wall / blocked)      -> kept, flagged for QA
  */
 
+import { nameForms } from './names.js';
+
 /* ------------------------------------------------------------------ */
 /* NAME VARIANTS FROM THE ROSTER                                      */
 /* ------------------------------------------------------------------ */
@@ -24,9 +26,9 @@
 /** lower case, accents removed, punctuation -> space, single spaces */
 export function fold(value) {
     return ` ${String(value || '')
-        .normalize('NFD').replace(/[̀-ͯ]/g, '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
-        .replace(/[‘’'`]/g, '')
+        .replace(/[\u2018\u2019'`]/g, '')
         .replace(/[^a-z0-9]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()} `;
@@ -39,7 +41,7 @@ const words = (s) => fold(s).trim().split(' ').filter((w) => w && !CRED.has(w));
 
 /**
  * The names to look for, from the roster row:
- *   full names: KOL_Name, First + Last, First + Middle + Last, Name 1 / Name 2 / Name 3
+ *   full names: KOL_Name, First + Last, First + Middle + Last, Name 1 / Name 2 / Name 3, nickname + Last
  *   first / last name (for the "first ... last" and "last, first" forms and the last-name-only check)
  */
 export function nameVariants(kol) {
@@ -54,7 +56,9 @@ export function nameVariants(kol) {
     add(kol?.name);
     add(`${first} ${last}`);
     add(`${kol?.firstName || ''} ${kol?.middleInitial || ''} ${kol?.lastName || ''}`);
-    for (const n of [kol?.name1, kol?.name2, kol?.name3]) add(String(n || '').replace(/["“”]/g, ''));
+    for (const n of [kol?.name1, kol?.name2, kol?.name3]) add(String(n || '').replace(/["\u201c\u201d]/g, ''));
+    // nicknames (Robert Smith -> Bob Smith, Rob Smith) - the same forms the searches use
+    for (const n of nameForms(kol).forms) add(n);
     return { full: [...full], first, last };
 }
 
@@ -96,7 +100,7 @@ export function decodeEntities(s) {
     });
 }
 
-/** Facebook / Instagram put post text in JSON strings ("é", "\n") - unescape them. */
+/** Facebook / Instagram put post text in JSON strings ("\u00e9", "\n") - unescape them. */
 function unescapeJson(s) {
     return String(s || '').replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\[nrt]/g, ' ').replace(/\\\//g, '/');
 }
@@ -256,7 +260,7 @@ export function textAround(kol, text, size = 300) {
     const t = String(text || '');
     if (!t) return '';
     const v = nameVariants(kol);
-    const low = t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const low = t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const at = v.last ? low.indexOf(v.last.split(' ')[0]) : -1;
     const start = at > 0 ? Math.max(0, at - Math.floor(size / 2)) : 0;
     return `${start > 0 ? '...' : ''}${t.slice(start, start + size).trim()}${start + size < t.length ? '...' : ''}`;

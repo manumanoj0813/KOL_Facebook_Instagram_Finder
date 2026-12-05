@@ -1,8 +1,8 @@
 /**
  * fbIgSearch.js
  *
- * For every roster KOL the six searches
- * from fbIgPosts.js are sent to the Google SERP actor; Facebook / Instagram
+ * For every roster KOL the searches
+ * from fbIgPosts.js (the six main ones + auto-generated ones) are sent to the Google SERP actor; Facebook / Instagram
  * POST links are written to the "Facebook_Instagram" tab, Facebook /
  * Instagram profile and other non-post links to "Facebook_Instagram_Rejected",
  * and links on any other website are rejected (counted in the log).
@@ -110,6 +110,8 @@ export async function runFacebookInstagramSearch({
     verifyPosts = true,
     pageConcurrency = 5,
     newProxyUrl = null,
+    autoSearchStrings = true,
+    maxSearchesPerKol = 20,
     logger = console
 }) {
     const PROGRESS_KEY = 'NOTIFYME_FBIG_PROGRESS';
@@ -166,11 +168,12 @@ export async function runFacebookInstagramSearch({
         if (done.has(key)) {
             return;
         }
-        const queries = buildFbIgQueries(kol);
+        const queries = buildFbIgQueries(kol, { auto: autoSearchStrings, maxSearches: maxSearchesPerKol });
         if (!queries.length) {
             logger.log(`[FBIG] ${key}: no name - skipped.`);
             return;
         }
+        logger.log(`[FBIG] ${kolName || key}: ${queries.length} search(es) - ${[...new Set(queries.map((q) => q.kind))].join(', ')}`);
 
         // url -> row data; the same post found by several searches = one row
         const posts = new Map();

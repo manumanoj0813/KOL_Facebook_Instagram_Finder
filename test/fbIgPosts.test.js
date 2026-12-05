@@ -4,9 +4,9 @@ import { buildFbIgQueries, classifyFbIgUrl, plainKolName, cleanFbIgUrl, nameInRe
 const kol = { kolId: 'K1', name: 'Dr. Jane A. Smith, MD, PhD', lastName: 'Smith' };
 
 describe('buildFbIgQueries', () => {
-  it('builds the six searches in order with the plain name', () => {
+  it('builds the six main searches in order with the plain name (auto off)', () => {
     expect(plainKolName(kol)).toBe('Jane A. Smith');
-    expect(buildFbIgQueries(kol).map((q) => q.query)).toEqual([
+    expect(buildFbIgQueries(kol, { auto: false }).map((q) => q.query)).toEqual([
       '"Jane A. Smith" Facebook',
       '"Jane A. Smith", MD Facebook',
       '"Jane A. Smith", DR Facebook',
@@ -162,5 +162,37 @@ describe('date range', () => {
     expect(dateCheck('Mar 4, 2025', WEEK, NOW).status).toBe('OUT_OF_RANGE');
     expect(dateCheck('5 hours ago', WEEK, NOW).status).toBe('OUT_OF_RANGE');
     expect(dateCheck('', WEEK, NOW).status).toBe('NO_DATE');
+  });
+});
+
+describe('auto search strings', () => {
+  const row = {
+    kolId: 'K9', name: 'Robert J. Miller, MD', firstName: 'Robert', middleInitial: 'J', lastName: 'Miller',
+    name1: '"Rob Miller"', affiliation: 'Cleveland Clinic Foundation, Department of Rheumatology', specialty: 'Rheumatology - Adult'
+  };
+  const q = buildFbIgQueries(row).map((x) => x.query);
+  it('starts with the six main searches', () => {
+    expect(JSON.stringify(q.slice(0, 6))).toBe(JSON.stringify([
+      '"Robert J. Miller" Facebook', '"Robert J. Miller", MD Facebook', '"Robert J. Miller", DR Facebook',
+      '"Robert J. Miller" Instagram', '"Robert J. Miller", MD Instagram', '"Robert J. Miller", DR Instagram'
+    ]));
+  });
+  it('adds name forms, nicknames, affiliation and specialty, no duplicates', () => {
+    for (const want of [
+      '"Robert Miller" Facebook', '"Robert Miller" Instagram', '"Rob Miller" Facebook', '"Bob Miller" Instagram',
+      '"Bobby Miller" Facebook', '"Robert J. Miller" Cleveland Clinic Facebook', '"Robert J. Miller" Rheumatology Instagram'
+    ]) expect(q.includes(want)).toBe(true);
+    expect(new Set(q.map((x) => x.toLowerCase())).size).toBe(q.length);
+  });
+  it('respects the max searches per KOL (never below the six main ones)', () => {
+    expect(buildFbIgQueries(row, { maxSearches: 10 }).length).toBe(10);
+    expect(buildFbIgQueries(row, { maxSearches: 2 }).length).toBe(6);
+  });
+  it('a roster nickname finds the formal name too', () => {
+    const b = buildFbIgQueries({ name: 'Bob Miller' }).map((x) => x.query);
+    expect(b.includes('"Robert Miller" Facebook')).toBe(true);
+  });
+  it('numbers the searches 1..n', () => {
+    expect(buildFbIgQueries(row).map((x) => x.number).join(',')).toBe(Array.from({ length: q.length }, (_, i) => i + 1).join(','));
   });
 });

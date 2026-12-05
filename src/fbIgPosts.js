@@ -3,9 +3,10 @@
  *
  * Facebook / Instagram POST collection - the rules, no network.
  *
- * For every KOL six searches are run:
+ * For every KOL the six main searches are run:
  *   "Name" Facebook        "Name", MD Facebook        "Name", DR Facebook
  *   "Name" Instagram       "Name", MD Instagram       "Name", DR Instagram
+ * plus (auto search strings) searches generated from the roster row - see buildFbIgQueries.
  *
  * From the results ONLY Facebook / Instagram post links are kept
  * (posts, videos, reels, photos, group posts). Profile / page links are
@@ -13,50 +14,75 @@
  * (NOT_A_POST), and every link on any other website is rejected (OTHER_SITE).
  */
 
+import { cleanName, nameForms, shortAffiliation, shortSpecialty } from './names.js';
+
 export const FBIG_PLATFORMS = ['Facebook', 'Instagram'];
 
 /* ------------------------------------------------------------------ */
 /* QUERIES                                                            */
 /* ------------------------------------------------------------------ */
 
-const CREDENTIALS =
-    /(?:,|\s)+(?:MD|M\.D\.|DO|D\.O\.|PhD|Ph\.D\.|MPH|MS|MSc|MBBS|MBA|RN|NP|PA-C|FAAN|FACS|FACP|FAAP|FAAD|FRCP|FRCPC|DNP|PharmD|JD)\.?$/i;
-
 /** The KOL's plain name: no quotes, no "Dr." in front, no MD / PhD ... at the end. */
 export function plainKolName(kol) {
-    const first = String(kol?.firstName || '').trim();
-    const last = String(kol?.lastName || '').trim();
-    let name = String(kol?.name || kol?.KOL_Name || '').trim();
-    if (!name && (first || last)) {
-        name = `${first} ${last}`.trim();
-    }
-    name = name.replace(/["\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim();
-    name = name.replace(/^(?:dr|doctor|prof|professor)\.?\s+/i, '');
-    let previous = '';
-    while (name && name !== previous) {
-        previous = name;
-        name = name.replace(CREDENTIALS, '').trim();
-    }
-    return name.replace(/[,\s]+$/, '');
+    const name = cleanName(kol?.name || kol?.KOL_Name);
+    if (name) return name;
+    return cleanName(`${kol?.firstName || ''} ${kol?.lastName || ''}`);
 }
 
 /**
- * The six searches, in this order:
+ * The search strings for one KOL.
+ *
+ * auto = false -> the six fixed searches:
  *   1 "Name" Facebook   2 "Name", MD Facebook   3 "Name", DR Facebook
  *   4 "Name" Instagram  5 "Name", MD Instagram  6 "Name", DR Instagram
+ *
+ * auto = true (default) -> the six above first, then generated from the roster row:
+ *   every other written form of the name   "Jane A. Smith" Facebook / Instagram,
+ *     (First Last, First M. Last,            "Jane Ann Smith" Facebook / Instagram,
+ *      Name 1 / 2 / 3, nicknames)            "Bob Smith" Facebook / Instagram ...
+ *   affiliation                            "Jane Smith" Cleveland Clinic Facebook / Instagram
+ *   specialty                              "Jane Smith" Rheumatology Facebook / Instagram
+ *   nicknames last                         "Bob Smith" Facebook / Instagram
+ * Duplicates are removed; at most maxSearches per KOL (the six main searches always run).
  */
-export function buildFbIgQueries(kol) {
-    const name = plainKolName(kol);
-    if (!name) {
+export function buildFbIgQueries(kol, { auto = true, maxSearches = 20 } = {}) {
+    const { forms, nicknameForms } = nameForms(kol);
+    const name = forms[0] || plainKolName(kol);
+    if (!name || name.split(' ').length < 1) {
         return [];
     }
     const out = [];
+    const seen = new Set();
+    const add = (platform, query, kind) => {
+        const k = query.toLowerCase().replace(/\s+/g, ' ');
+        if (seen.has(k)) return;
+        seen.add(k);
+        out.push({ platform, query, kind });
+    };
     for (const platform of FBIG_PLATFORMS) {
-        out.push({ platform, query: `"${name}" ${platform}` });
-        out.push({ platform, query: `"${name}", MD ${platform}` });
-        out.push({ platform, query: `"${name}", DR ${platform}` });
+        add(platform, `"${name}" ${platform}`, 'Main name');
+        add(platform, `"${name}", MD ${platform}`, 'Main name');
+        add(platform, `"${name}", DR ${platform}`, 'Main name');
     }
-    return out.map((q, i) => ({ ...q, number: i + 1 }));
+    if (auto) {
+        // order of priority (the max searches cap cuts from the end): name forms, affiliation, specialty, nicknames
+        for (const form of forms.slice(1).filter((f) => !nicknameForms.includes(f))) {
+            for (const platform of FBIG_PLATFORMS) add(platform, `"${form}" ${platform}`, 'Name variant');
+        }
+        const affiliation = shortAffiliation(kol?.affiliation);
+        if (affiliation) {
+            for (const platform of FBIG_PLATFORMS) add(platform, `"${name}" ${affiliation} ${platform}`, 'Affiliation');
+        }
+        const specialty = shortSpecialty(kol?.specialty);
+        if (specialty) {
+            for (const platform of FBIG_PLATFORMS) add(platform, `"${name}" ${specialty} ${platform}`, 'Specialty');
+        }
+        for (const form of nicknameForms) {
+            for (const platform of FBIG_PLATFORMS) add(platform, `"${form}" ${platform}`, 'Nickname');
+        }
+    }
+    const limit = Math.max(6, Math.floor(Number(maxSearches) || 20));
+    return out.slice(0, auto ? limit : 6).map((q, i) => ({ ...q, number: i + 1 }));
 }
 
 /* ------------------------------------------------------------------ */

@@ -20,6 +20,9 @@ describe('nameInText (roster names)', () => {
   it('accents and case do not matter', () => {
     expect(nameInText({ name: 'José Núñez' }, 'Gracias al Dr. JOSE NUNEZ')).toBe('VERIFIED');
   });
+  it('a nickname of the roster first name counts as the full name', () => {
+    expect(nameInText({ name: 'Robert Miller', firstName: 'Robert', lastName: 'Miller' }, 'Great talk by Dr. Bob Miller today')).toBe('VERIFIED');
+  });
   it('uses roster Name 1 / 2 / 3 spellings', () => {
     expect(nameVariants(kol).full).toEqual([' jane a smith ', ' jane smith ', ' jane ann smith ']);
   });

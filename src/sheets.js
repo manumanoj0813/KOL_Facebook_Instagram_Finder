@@ -150,7 +150,8 @@ export function appendValues({ client, spreadsheetId, sheetName, values }) {
 /**
  * Roster rows -> KOLs. Columns (same as the press crawler roster):
  *   KOL_ID (or ID), KOL_Name (or Name), or First_Name / Middle_Initial / Last_Name,
- *   optional Name 1 / Name 2 / Name 3 (other spellings, used by the post name check).
+ *   optional Name 1 / Name 2 / Name 3 (other spellings), Affiliation (or Primary_Affiliation /
+ *   Parent_Organization) and Specialty - used for the auto search strings and the post name check.
  * Rows with the same KOL_ID are searched once.
  */
 export function rosterToKols(rows) {
@@ -179,6 +180,9 @@ export function rosterToKols(rows) {
             name1: row['Name 1'] || row.name1 || '',
             name2: row['Name 2'] || row.name2 || '',
             name3: row['Name 3'] || row.name3 || '',
+            affiliation: row.Affiliation || row.affiliation || row.Primary_Affiliation || row['Primary Affiliation'] ||
+                row.Parent_Organization || row['Parent Organization'] || '',
+            specialty: row.Specialty || row.specialty || row.Primary_Specialty || row['Primary Specialty'] || '',
             rowNumber: r + 1
         });
     }
