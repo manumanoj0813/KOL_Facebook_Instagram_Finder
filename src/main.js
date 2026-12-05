@@ -1,0 +1,106 @@
+/**
+ * NotifyMe Facebook / Instagram Posts - Apify actor entry point.
+ *
+ * Reads the KOL roster tab of a Google Sheet, runs six Google searches per KOL
+ *   "Name" Facebook / "Name", MD Facebook / "Name", DR Facebook
+ *   "Name" Instagram / "Name", MD Instagram / "Name", DR Instagram
+ * and writes only Facebook / Instagram POST links to the "Facebook_Instagram" tab.
+ * Profile links (and other non-post Facebook / Instagram pages) go to
+ * "Facebook_Instagram_Rejected"; links on any other website are rejected.
+ */
+
+import { Actor } from 'apify';
+import { createSheetsClient, readSheetValues, rosterToKols } from './sheets.js';
+import { runFacebookInstagramSearch } from './fbIgSearch.js';
+import { FBIG_SHEET } from './fbIgPosts.js';
+
+const errorText = (e) => String(e?.message || e || 'unknown error');
+const clampInt = (v, def, min, max) => Math.min(max, Math.max(min, Math.floor(Number(v)) || def));
+
+/** serviceAccountJson field, any field named like it, or the GOOGLE_SERVICE_ACCOUNT_JSON env var */
+function serviceAccountFrom(input) {
+    const direct = input?.serviceAccountJson ?? input?.googleServiceAccountJson;
+    if (direct && (typeof direct === 'object' || String(direct).trim())) return direct;
+    const key = Object.keys(input || {}).find((k) => /service.*account.*json/i.test(k) && String(input[k] || '').trim());
+    if (key) return input[key];
+    return process.env.GOOGLE_SERVICE_ACCOUNT_JSON || '';
+}
+
+await Actor.init();
+
+let failure = null;
+try {
+    const input = (await Actor.getInput()) || {};
+
+    const SPREADSHEET_ID = String(input.spreadsheetId || '').trim();
+    const SERVICE_ACCOUNT_JSON = serviceAccountFrom(input);
+    const INPUT_SHEET = String(input.inputSheet || 'Roster').trim();
+    const POSTS_SHEET = String(input.outputSheet || FBIG_SHEET).trim();
+    const REJECTED_SHEET = `${POSTS_SHEET}_Rejected`;
+    const GOOGLE_ACTOR_ID = String(input.googleActorId || 'scraperlink/google-search-results-serp-scraper').trim();
+    const RESULTS_PER_SEARCH = String(input.resultsPerSearch || '100').trim();
+    const COUNTRY_CODE = String(input.countryCode || 'US').trim().toUpperCase();
+    const LANGUAGE_CODE = String(input.languageCode || 'en').trim().toLowerCase();
+    const SERP_CONCURRENCY = clampInt(input.serpConcurrency, 4, 1, 5);
+    const KOL_CONCURRENCY = clampInt(input.kolConcurrency, 2, 1, 10);
+    const KOL_LIMIT = Math.max(0, Math.floor(Number(input.kolLimit) || 0));
+
+    if (!SPREADSHEET_ID) throw new Error('spreadsheetId is required.');
+    if (!SERVICE_ACCOUNT_JSON) throw new Error('serviceAccountJson is required (the Google service account key).');
+
+    console.log('============================================================');
+    console.log('NOTIFYME FACEBOOK / INSTAGRAM POSTS');
+    console.log('============================================================');
+    console.log(`Roster tab: ${INPUT_SHEET}`);
+    console.log(`Posts tab: ${POSTS_SHEET} | rejected tab: ${REJECTED_SHEET}`);
+    console.log(`Google actor: ${GOOGLE_ACTOR_ID} | results per search: ${RESULTS_PER_SEARCH} | ${COUNTRY_CODE}/${LANGUAGE_CODE}`);
+    console.log(`Search concurrency: ${SERP_CONCURRENCY} | KOL concurrency: ${KOL_CONCURRENCY}`);
+
+    const client = await createSheetsClient({ serviceAccountJson: SERVICE_ACCOUNT_JSON });
+    const kols = rosterToKols(await readSheetValues({ client, spreadsheetId: SPREADSHEET_ID, sheetName: INPUT_SHEET }));
+    if (!kols.length) {
+        throw new Error(`No KOLs found in tab "${INPUT_SHEET}" (needs a header row with KOL_ID and KOL_Name, or First_Name / Last_Name).`);
+    }
+    if (KOL_LIMIT > 0 && kols.length > KOL_LIMIT) {
+        console.log(`[INPUT] kolLimit=${KOL_LIMIT}: running the first ${KOL_LIMIT} of ${kols.length} KOLs (test run).`);
+        kols.splice(KOL_LIMIT);
+    }
+    console.log(`[INPUT] ${kols.length} KOL(s) | 6 searches each`);
+
+    const totals = await runFacebookInstagramSearch({
+        kols,
+        client,
+        spreadsheetId: SPREADSHEET_ID,
+        postsSheet: POSTS_SHEET,
+        rejectedSheet: REJECTED_SHEET,
+        actorId: GOOGLE_ACTOR_ID,
+        googleLimit: RESULTS_PER_SEARCH,
+        countryCode: COUNTRY_CODE,
+        languageCode: LANGUAGE_CODE,
+        serpConcurrency: SERP_CONCURRENCY,
+        kolConcurrency: KOL_CONCURRENCY,
+        keepPrevious: input.keepPreviousResults === true
+    });
+
+    console.log('============================================================');
+    console.log(
+        `DONE | KOLs: ${totals.kols} | searches: ${totals.searches} (failed: ${totals.failedSearches}) | ` +
+        `posts kept: ${totals.posts} | profile links rejected: ${totals.profiles} | ` +
+        `other FB/IG links rejected: ${totals.otherFbIg} | other-site links rejected: ${totals.otherSites}`
+    );
+    console.log('============================================================');
+    await Actor.setStatusMessage(`Done: ${totals.posts} Facebook/Instagram post link(s) for ${totals.kols} KOL(s)`);
+
+    if (totals.searches === 0 && totals.failedSearches > 0) {
+        throw new Error('Every search failed - see the [FBIG SEARCH FAILED] lines.');
+    }
+} catch (error) {
+    failure = error;
+    console.error(`[FATAL] ${errorText(error)}`);
+}
+
+if (failure) {
+    await Actor.fail(`Run failed: ${errorText(failure)}`);
+} else {
+    await Actor.exit();
+}

@@ -1,0 +1,88 @@
+{
+    "title": "NotifyMe Facebook / Instagram Posts input",
+    "type": "object",
+    "schemaVersion": 1,
+    "properties": {
+        "spreadsheetId": {
+            "title": "Google Sheet ID",
+            "type": "string",
+            "editor": "textfield",
+            "description": "The project sheet that holds the KOL roster tab. Share it with the service account as Editor."
+        },
+        "serviceAccountJson": {
+            "title": "Google service account JSON",
+            "type": "string",
+            "editor": "textarea",
+            "isSecret": true,
+            "description": "The same service account key the Press Crawler uses (paste the whole JSON)."
+        },
+        "inputSheet": {
+            "title": "Roster tab",
+            "type": "string",
+            "editor": "textfield",
+            "default": "Roster",
+            "description": "Tab with the KOLs. Header row with KOL_ID and KOL_Name (or First_Name / Last_Name)."
+        },
+        "outputSheet": {
+            "title": "Posts tab",
+            "type": "string",
+            "editor": "textfield",
+            "default": "Facebook_Instagram",
+            "description": "Kept post links are written here. Rejected Facebook / Instagram links go to <this tab>_Rejected."
+        },
+        "keepPreviousResults": {
+            "title": "Keep previous results",
+            "type": "boolean",
+            "default": false,
+            "description": "Off: both tabs are cleared at the start of a run. On: new rows are added below the old ones."
+        },
+        "resultsPerSearch": {
+            "title": "Results per search",
+            "type": "string",
+            "editor": "textfield",
+            "default": "100",
+            "description": "How many Google results each of the 6 searches returns (a number, or \"all\")."
+        },
+        "kolLimit": {
+            "title": "KOL limit (test runs)",
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "description": "Only the first N KOLs of the roster. 0 = all KOLs."
+        },
+        "countryCode": {
+            "title": "Google country",
+            "type": "string",
+            "editor": "textfield",
+            "default": "US"
+        },
+        "languageCode": {
+            "title": "Google language",
+            "type": "string",
+            "editor": "textfield",
+            "default": "en"
+        },
+        "serpConcurrency": {
+            "title": "Searches at the same time",
+            "type": "integer",
+            "default": 4,
+            "minimum": 1,
+            "maximum": 5,
+            "description": "The Google SERP actor allows at most 5 runs at once."
+        },
+        "kolConcurrency": {
+            "title": "KOLs at the same time",
+            "type": "integer",
+            "default": 2,
+            "minimum": 1,
+            "maximum": 10
+        },
+        "googleActorId": {
+            "title": "Google SERP actor",
+            "type": "string",
+            "editor": "textfield",
+            "default": "scraperlink/google-search-results-serp-scraper"
+        }
+    },
+    "required": ["spreadsheetId", "serviceAccountJson"]
+}

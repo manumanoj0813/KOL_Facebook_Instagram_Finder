@@ -1,0 +1,21 @@
+{
+  "name": "notifyme-facebook-instagram",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Finds Facebook and Instagram POST links for every KOL in a Google Sheet roster. Profile links and all other websites are rejected.",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "apify": "^3.7.2"
+  },
+  "devDependencies": {
+    "vitest": "^5.0.0"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "vitest run"
+  },
+  "author": "NotifyMe",
+  "license": "ISC"
+}

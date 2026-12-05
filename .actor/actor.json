@@ -1,0 +1,11 @@
+{
+    "actorSpecification": 1,
+    "name": "notifyme-facebook-instagram",
+    "title": "NotifyMe Facebook / Instagram Posts",
+    "description": "Six Google searches per KOL (\"Name\" / \"Name\", MD / \"Name\", DR + Facebook / Instagram). Keeps only Facebook and Instagram post links; profile links and every other website are rejected.",
+    "version": "1.0",
+    "buildTag": "latest",
+    "input": "./input_schema.json",
+    "dockerfile": "../Dockerfile",
+    "dockerContextDir": ".."
+}
