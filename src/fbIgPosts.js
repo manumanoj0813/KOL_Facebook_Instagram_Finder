@@ -448,6 +448,6 @@ export const FBIG_SHEET = 'Facebook_Instagram';
 export const FBIG_REJECTED_SHEET = 'Facebook_Instagram_Rejected';
 export const FBIG_HEADERS = [
     'KOL_ID', 'KOL_Name', 'Platform', 'Post type', 'Title', 'Snippet', 'Date (as shown in search)',
-    'Date (MM/DD/YYYY)', 'Date check', 'URL', 'Found by search', 'Name in search result', 'Added on'
+    'Date (MM/DD/YYYY)', 'Date check', 'Name check', 'Text from post', 'URL', 'Found by search', 'Added on'
 ];
-export const FBIG_REJECTED_HEADERS = ['KOL_ID', 'KOL_Name', 'Platform', 'Reason', 'Title', 'Date (as shown in search)', 'URL', 'Found by search', 'Added on'];
+export const FBIG_REJECTED_HEADERS = ['KOL_ID', 'KOL_Name', 'Platform', 'Reason', 'Title', 'Date (as shown in search)', 'Text from post', 'URL', 'Found by search', 'Added on'];

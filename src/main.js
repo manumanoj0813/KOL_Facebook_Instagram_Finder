@@ -44,6 +44,8 @@ try {
     const SERP_CONCURRENCY = clampInt(input.serpConcurrency, 4, 1, 5);
     const KOL_CONCURRENCY = clampInt(input.kolConcurrency, 2, 1, 10);
     const KOL_LIMIT = Math.max(0, Math.floor(Number(input.kolLimit) || 0));
+    const VERIFY_POSTS = input.verifyPosts !== false;
+    const PAGE_CONCURRENCY = clampInt(input.pageConcurrency, 5, 1, 20);
 
     const DATE_WINDOW = resolveDateWindow(input.startDate, input.endDate);
 
@@ -58,6 +60,23 @@ try {
     console.log(`Posts tab: ${POSTS_SHEET} | rejected tab: ${REJECTED_SHEET}`);
     console.log(`Google actor: ${GOOGLE_ACTOR_ID} | results per search: ${RESULTS_PER_SEARCH} | ${COUNTRY_CODE}/${LANGUAGE_CODE}`);
     console.log(`Search concurrency: ${SERP_CONCURRENCY} | KOL concurrency: ${KOL_CONCURRENCY}`);
+    console.log(`Open each post and check the KOL name: ${VERIFY_POSTS ? `YES (${PAGE_CONCURRENCY} pages at a time)` : 'NO'}`);
+
+    // proxy for opening the posts (Facebook / Instagram block datacenter IPs quickly - residential works best)
+    let newProxyUrl = null;
+    if (VERIFY_POSTS) {
+        try {
+            const proxyConfiguration = await Actor.createProxyConfiguration(
+                input.proxyConfiguration || { useApifyProxy: true, apifyProxyGroups: ['RESIDENTIAL'] }
+            );
+            if (proxyConfiguration) {
+                newProxyUrl = () => proxyConfiguration.newUrl(`s${Math.floor(Math.random() * 1e9)}`);
+                console.log('[PROXY] posts are opened through the Apify proxy');
+            }
+        } catch (error) {
+            console.log(`[PROXY] not available (${errorText(error)}) - posts are opened without a proxy`);
+        }
+    }
 
     const client = await createSheetsClient({ serviceAccountJson: SERVICE_ACCOUNT_JSON });
     const kols = rosterToKols(await readSheetValues({ client, spreadsheetId: SPREADSHEET_ID, sheetName: INPUT_SHEET }));
@@ -83,13 +102,18 @@ try {
         serpConcurrency: SERP_CONCURRENCY,
         kolConcurrency: KOL_CONCURRENCY,
         keepPrevious: input.keepPreviousResults === true,
-        dateWindow: DATE_WINDOW
+        dateWindow: DATE_WINDOW,
+        verifyPosts: VERIFY_POSTS,
+        pageConcurrency: PAGE_CONCURRENCY,
+        newProxyUrl
     });
 
     console.log('============================================================');
     console.log(
         `DONE | KOLs: ${totals.kols} | searches: ${totals.searches} (failed: ${totals.failedSearches}) | ` +
-        `posts kept: ${totals.posts} (${totals.noDate} without a shown date) | posts outside ${DATE_WINDOW.start}..${DATE_WINDOW.end}: ${totals.outOfRange} | ` +
+        `posts kept: ${totals.posts} (name verified ${totals.verified}, last name only ${totals.lastNameOnly}, not opened ${totals.notOpened}; ` +
+        `${totals.noDate} without a date) | posts without the KOL name: ${totals.nameNotInPost} | ` +
+        `posts outside ${DATE_WINDOW.start}..${DATE_WINDOW.end}: ${totals.outOfRange} | ` +
         `profile links rejected: ${totals.profiles} | ` +
         `other FB/IG links rejected: ${totals.otherFbIg} | other-site links rejected: ${totals.otherSites}`
     );

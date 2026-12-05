@@ -18,9 +18,9 @@ import {
     withDateOperators,
     FBIG_HEADERS,
     FBIG_REJECTED_HEADERS,
-    nameInResult,
     shownDate
 } from './fbIgPosts.js';
+import { checkPost, textAround, NAME_CHECK_LABEL } from './postCheck.js';
 
 const quoteTab = (name) => `'${String(name).replace(/'/g, "''")}'`;
 const errorText = (e) => String(e?.message || e || 'unknown error');
@@ -91,7 +91,7 @@ async function serpSearch({ query, actorId, googleLimit, countryCode, languageCo
 
 /**
  * Run the Facebook / Instagram mode for every KOL.
- * Returns { kols, searches, failedSearches, posts, noDate, outOfRange, profiles, otherFbIg, otherSites }.
+ * Returns { kols, searches, failedSearches, posts, noDate, outOfRange, verified, lastNameOnly, notOpened, nameNotInPost, profiles, otherFbIg, otherSites }.
  */
 export async function runFacebookInstagramSearch({
     kols,
@@ -107,6 +107,9 @@ export async function runFacebookInstagramSearch({
     kolConcurrency = 2,
     keepPrevious = false,
     dateWindow,
+    verifyPosts = true,
+    pageConcurrency = 5,
+    newProxyUrl = null,
     logger = console
 }) {
     const PROGRESS_KEY = 'NOTIFYME_FBIG_PROGRESS';
@@ -150,7 +153,8 @@ export async function runFacebookInstagramSearch({
     Actor.on('migrating', saveProgress);
 
     const serpLimiter = createLimiter(serpConcurrency);
-    const totals = { kols: 0, searches: 0, failedSearches: 0, posts: 0, noDate: 0, outOfRange: 0, profiles: 0, otherFbIg: 0, otherSites: 0 };
+    const totals = { kols: 0, searches: 0, failedSearches: 0, posts: 0, noDate: 0, outOfRange: 0, verified: 0, lastNameOnly: 0, notOpened: 0, nameNotInPost: 0, profiles: 0, otherFbIg: 0, otherSites: 0 };
+    const pageLimiter = createLimiter(pageConcurrency);
     const runAt = new Date();
     const mdy = (day) => (day ? `${day.slice(5, 7)}/${day.slice(8, 10)}/${day.slice(0, 4)}` : '');
     const addedOn = `Added on ${new Date().toLocaleDateString('en-US')}`;
@@ -217,7 +221,6 @@ export async function runFacebookInstagramSearch({
                         date: shown,
                         day: mdy(check.day),
                         dateStatus: check.status === 'IN_RANGE' ? 'In range' : 'Date not shown - check',
-                        nameShown: nameInResult(kol, { title, snippet, url: c.url }),
                         found: [label]
                     });
                     logger.log(`[FBIG KEEP] ${c.platform} ${c.postType} | ${check.status} | ${c.url}`);
@@ -234,12 +237,47 @@ export async function runFacebookInstagramSearch({
             }
         }));
 
+        /*
+         * Open every post and check the KOL's name (roster) in the post itself.
+         *   VERIFIED / LAST_NAME / NOT_OPENED -> kept (the last two flagged for QA)
+         *   NOT_IN_POST                       -> rejected (NAME_NOT_IN_POST)
+         * A date written in the post replaces the search date for the date check.
+         */
+        await Promise.all([...posts.entries()].map(([url, p]) => pageLimiter(async () => {
+            if (!verifyPosts) {
+                p.nameCheck = NAME_CHECK_LABEL.NOT_CHECKED;
+                p.postText = '';
+                return;
+            }
+            const chk = await checkPost({ kol, platform: p.platform, url, postType: p.postType, newProxyUrl, logger });
+            p.postText = textAround(kol, chk.text);
+            if (chk.status === 'NOT_IN_POST') {
+                posts.delete(url);
+                rejected.set(url, { platform: p.platform, reason: 'NAME_NOT_IN_POST', title: p.title, shown: p.date, found: p.found.join(' | '), postText: p.postText });
+                logger.log(`[FBIG CHECK] NAME_NOT_IN_POST | ${url}`);
+                return;
+            }
+            if (chk.pageDate) {
+                const inRange = chk.pageDate >= dateWindow.start && chk.pageDate <= dateWindow.end;
+                if (!inRange) {
+                    posts.delete(url);
+                    rejected.set(url, { platform: p.platform, reason: `OUT_OF_DATE_RANGE (${mdy(chk.pageDate)}, date in post)`, title: p.title, shown: p.date, found: p.found.join(' | '), postText: p.postText });
+                    logger.log(`[FBIG CHECK] OUT_OF_DATE_RANGE ${chk.pageDate} (date in post) | ${url}`);
+                    return;
+                }
+                p.day = mdy(chk.pageDate);
+                p.dateStatus = 'In range (date in post)';
+            }
+            p.nameCheck = NAME_CHECK_LABEL[chk.status];
+            logger.log(`[FBIG CHECK] ${chk.status}${chk.note ? ` (${chk.note})` : ''} | ${url}`);
+        })));
+
         const postRows = [...posts.entries()].map(([url, p]) => [
             kolId, kolName, p.platform, p.postType, p.title, String(p.snippet || '').slice(0, 500), p.date,
-            p.day, p.dateStatus, url, p.found.join(' | '), p.nameShown, addedOn
+            p.day, p.dateStatus, p.nameCheck, p.postText, url, p.found.join(' | '), addedOn
         ]);
         const rejectedRows = [...rejected.entries()].map(([url, r]) => [
-            kolId, kolName, r.platform, r.reason, r.title, r.shown || '', url, r.found, addedOn
+            kolId, kolName, r.platform, r.reason, r.title, r.shown || '', r.postText || '', url, r.found, addedOn
         ]);
         try {
             if (postRows.length) {
@@ -253,20 +291,30 @@ export async function runFacebookInstagramSearch({
             throw error;
         }
 
-        const profiles = [...rejected.values()].filter((r) => r.reason === 'PROFILE_PAGE').length;
-        const outOfRange = [...rejected.values()].filter((r) => r.reason.startsWith('OUT_OF_DATE_RANGE')).length;
-        const noDate = [...posts.values()].filter((p) => p.dateStatus !== 'In range').length;
+        const rej = [...rejected.values()];
+        const kept = [...posts.values()];
+        const profiles = rej.filter((r) => r.reason === 'PROFILE_PAGE').length;
+        const outOfRange = rej.filter((r) => r.reason.startsWith('OUT_OF_DATE_RANGE')).length;
+        const nameNotInPost = rej.filter((r) => r.reason === 'NAME_NOT_IN_POST').length;
+        const noDate = kept.filter((p) => !String(p.dateStatus).startsWith('In range')).length;
+        const count = (label) => kept.filter((p) => p.nameCheck === label).length;
         totals.kols += 1;
         totals.posts += postRows.length;
         totals.noDate += noDate;
         totals.outOfRange += outOfRange;
+        totals.verified += count(NAME_CHECK_LABEL.VERIFIED);
+        totals.lastNameOnly += count(NAME_CHECK_LABEL.LAST_NAME);
+        totals.notOpened += count(NAME_CHECK_LABEL.NOT_OPENED);
+        totals.nameNotInPost += nameNotInPost;
         totals.profiles += profiles;
-        totals.otherFbIg += rejectedRows.length - profiles - outOfRange;
+        totals.otherFbIg += rejectedRows.length - profiles - outOfRange - nameNotInPost;
         totals.otherSites += other;
         logger.log(
-            `[FBIG] ${kolName || key}: ${postRows.length} post(s) kept (${noDate} without a shown date) | ` +
-            `${outOfRange} post(s) outside the date range | ${profiles} profile link(s) rejected | ` +
-            `${rejectedRows.length - profiles - outOfRange} other FB/IG link(s) rejected | ${other} other-site link(s) rejected`
+            `[FBIG] ${kolName || key}: ${postRows.length} post(s) kept ` +
+            `(name verified ${count(NAME_CHECK_LABEL.VERIFIED)}, last name only ${count(NAME_CHECK_LABEL.LAST_NAME)}, ` +
+            `not opened ${count(NAME_CHECK_LABEL.NOT_OPENED)}; ${noDate} without a date) | ` +
+            `${nameNotInPost} post(s) without the KOL name | ${outOfRange} post(s) outside the date range | ` +
+            `${profiles} profile link(s) rejected | ${other} other-site link(s) rejected`
         );
         done.add(key);
         await saveProgress();

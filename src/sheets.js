@@ -149,7 +149,8 @@ export function appendValues({ client, spreadsheetId, sheetName, values }) {
 
 /**
  * Roster rows -> KOLs. Columns (same as the press crawler roster):
- *   KOL_ID (or ID), KOL_Name (or Name), or First_Name / Middle_Initial / Last_Name.
+ *   KOL_ID (or ID), KOL_Name (or Name), or First_Name / Middle_Initial / Last_Name,
+ *   optional Name 1 / Name 2 / Name 3 (other spellings, used by the post name check).
  * Rows with the same KOL_ID are searched once.
  */
 export function rosterToKols(rows) {
@@ -172,7 +173,14 @@ export function rosterToKols(rows) {
             if (seen.has(kolId)) continue;
             seen.add(kolId);
         }
-        kols.push({ kolId, name, firstName, lastName, rowNumber: r + 1 });
+        kols.push({
+            kolId, name, firstName, middleInitial: middle, lastName,
+            // extra spellings the roster may carry (press crawler roster: Name 1 / Name 2 / Name 3)
+            name1: row['Name 1'] || row.name1 || '',
+            name2: row['Name 2'] || row.name2 || '',
+            name3: row['Name 3'] || row.name3 || '',
+            rowNumber: r + 1
+        });
     }
     return kols;
 }

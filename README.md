@@ -45,19 +45,45 @@ Each search result link is sorted into one of three groups:
 The same post found by several of the six searches becomes one row. The "Found by search" column lists every search that found it.
 
 ### Tab `Facebook_Instagram`
-KOL_ID | KOL_Name | Platform | Post type | Title | Snippet | Date (as shown in search) | Date (MM/DD/YYYY) | Date check | URL | Found by search | Name in search result | Added on
+KOL_ID | KOL_Name | Platform | Post type | Title | Snippet | Date (as shown in search) | Date (MM/DD/YYYY) | Date check | Name check | Text from post | URL | Found by search | Added on
 
 ### Tab `Facebook_Instagram_Rejected`
-KOL_ID | KOL_Name | Platform | Reason | Title | Date (as shown in search) | URL | Found by search | Added on
+KOL_ID | KOL_Name | Platform | Reason | Title | Date (as shown in search) | Text from post | URL | Found by search | Added on
 
-"Name in search result" (Yes or No) is a QA hint only and never drops a row. It is Yes
-when the KOL's last name appears in the result's title, snippet or link.
 
+
+## Post check: is the KOL in the post? (on by default)
+
+Every kept post is opened and its text is checked for the KOL's name **as written in the roster**.
+Facebook and Instagram show a login wall to logged-out visitors, so the public embed version of the post
+is opened first. It shows the post text without a login:
+
+* Instagram: `https://www.instagram.com/p/<code>/embed/captioned/`
+* Facebook: `https://www.facebook.com/plugins/post.php?href=<post>` (`video.php` for videos and reels)
+
+If the embed shows a login wall, the normal post page is tried next. Each page gets two attempts, through
+the Apify proxy (Residential by default).
+
+| Name check | Meaning | Result |
+|---|---|---|
+| `Verified - KOL name in post` | The full name is in the post: `Jane Smith`, `Jane A. Smith`, `Smith, Jane`, `J. Smith`, a roster Name 1/2/3 spelling, or a handle such as `@drjanesmith` | kept |
+| `Last name only - check` | Only the last name is in the post (e.g. "Dr. Smith") | kept, for QA |
+| `Could not open post - check` | Login wall or blocked on every try | kept, for QA |
+| `NAME_NOT_IN_POST` | The post was read and the KOL's name is not in it | **rejected** |
+
+If the post shows its own date, that date replaces the search date for the date check.
+A post dated outside the week is rejected as `OUT_OF_DATE_RANGE (MM/DD/YYYY, date in post)`.
+The **Text from post** column shows the post text around the KOL's name.
+
+Matching ignores case, accents and punctuation. The name checked is the roster's `KOL_Name` (with
+"Dr." and credentials removed), `First_Name` + `Last_Name`, `First_Name` + `Middle_Initial` + `Last_Name`,
+and any `Name 1` / `Name 2` / `Name 3` columns.
 
 ## Roster tab
 
 A header row and one KOL per row. It uses `KOL_ID` (or `ID`) and `KOL_Name` (or `Name`).
-If there is no name column, it uses `First_Name`, `Middle_Initial` and `Last_Name`. Rows that repeat a KOL_ID are searched once.
+If there is no name column, it uses `First_Name`, `Middle_Initial` and `Last_Name`. The optional
+`Name 1` / `Name 2` / `Name 3` columns hold other spellings for the post check. Rows that repeat a KOL_ID are searched once.
 
 ## Input
 
@@ -66,6 +92,9 @@ If there is no name column, it uses `First_Name`, `Middle_Initial` and `Last_Nam
 | `spreadsheetId` | required | Share the sheet with the service account as Editor |
 | `serviceAccountJson` | required | Google service account key (whole JSON) |
 | `startDate` / `endDate` | empty | The week to search (YYYY-MM-DD). Leave both empty to use the 7 days before today |
+| `verifyPosts` | `true` | Open each post and check the KOL name |
+| `proxyConfiguration` | Apify Residential | Proxy used to open the posts |
+| `pageConcurrency` | `5` | Posts opened at the same time |
 | `inputSheet` | `Roster` | Roster tab |
 | `outputSheet` | `Facebook_Instagram` | Tab for kept posts. Rejected links go to `<outputSheet>_Rejected` |
 | `keepPreviousResults` | `false` | `false` clears both tabs at the start of a run |
@@ -85,10 +114,12 @@ If Apify migrates the run, KOLs that already finished are skipped when it restar
 .actor/input_schema.json   input form
 src/main.js                entry point: input, roster, summary
 src/fbIgSearch.js          runs the 6 searches per KOL and writes the two tabs
-src/fbIgPosts.js           the queries and the post / profile / other link rules
+src/fbIgPosts.js           the queries, the post / profile / other link rules, the date range
+src/postCheck.js           opens each post and checks the KOL name from the roster
 src/serp.js                reads results from the Google SERP actor's output
 src/sheets.js              minimal Google Sheets client (service account)
-test/fbIgPosts.test.js     link-rule tests (npm test)
+test/fbIgPosts.test.js     link-rule and date tests (npm test)
+test/postCheck.test.js     post-check tests
 ```
 
 ## Deploy

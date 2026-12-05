@@ -30,6 +30,38 @@
             "dateType": "absolute",
             "description": "Last day of the week to search (YYYY-MM-DD). Posts dated outside Start - End are rejected."
         },
+        "verifyPosts": {
+            "title": "Open each post and check the KOL name",
+            "type": "boolean",
+            "default": true,
+            "description": "On: every collected post is opened and the KOL's name from the roster must be in it. Posts without the name are rejected (NAME_NOT_IN_POST). Posts that cannot be opened are kept and flagged for QA."
+        },
+        "proxyConfiguration": {
+            "title": "Proxy for opening posts",
+            "type": "object",
+            "editor": "proxy",
+            "prefill": {
+                "useApifyProxy": true,
+                "apifyProxyGroups": [
+                    "RESIDENTIAL"
+                ]
+            },
+            "default": {
+                "useApifyProxy": true,
+                "apifyProxyGroups": [
+                    "RESIDENTIAL"
+                ]
+            },
+            "description": "Facebook and Instagram block datacenter IPs quickly; Residential works best."
+        },
+        "pageConcurrency": {
+            "title": "Posts opened at the same time",
+            "type": "integer",
+            "default": 5,
+            "minimum": 1,
+            "maximum": 20,
+            "description": "How many posts are opened at once for the name check."
+        },
         "inputSheet": {
             "title": "Roster tab",
             "type": "string",
