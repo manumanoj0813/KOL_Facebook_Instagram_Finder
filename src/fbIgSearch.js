@@ -14,6 +14,8 @@ import { extractResults, getResultSnippet, getResultTitle, getResultUrl } from '
 import {
     buildFbIgQueries,
     classifyFbIgUrl,
+    dateCheck,
+    withDateOperators,
     FBIG_HEADERS,
     FBIG_REJECTED_HEADERS,
     nameInResult,
@@ -89,7 +91,7 @@ async function serpSearch({ query, actorId, googleLimit, countryCode, languageCo
 
 /**
  * Run the Facebook / Instagram mode for every KOL.
- * Returns { kols, searches, failedSearches, posts, profiles, otherFbIg, otherSites }.
+ * Returns { kols, searches, failedSearches, posts, noDate, outOfRange, profiles, otherFbIg, otherSites }.
  */
 export async function runFacebookInstagramSearch({
     kols,
@@ -104,11 +106,12 @@ export async function runFacebookInstagramSearch({
     serpConcurrency = 3,
     kolConcurrency = 2,
     keepPrevious = false,
+    dateWindow,
     logger = console
 }) {
     const PROGRESS_KEY = 'NOTIFYME_FBIG_PROGRESS';
     const saved = await Actor.getValue(PROGRESS_KEY);
-    const resume = Boolean(saved && saved.spreadsheetId === spreadsheetId && saved.postsSheet === postsSheet);
+    const resume = Boolean(saved && saved.spreadsheetId === spreadsheetId && saved.postsSheet === postsSheet && saved.start === dateWindow?.start && saved.end === dateWindow?.end);
     const done = new Set(resume ? saved.done || [] : []);
 
     // tabs: new run = cleared with headers; resumed run (Apify migration) or keepPrevious = kept
@@ -139,7 +142,7 @@ export async function runFacebookInstagramSearch({
 
     const saveProgress = async () => {
         try {
-            await Actor.setValue(PROGRESS_KEY, { spreadsheetId, postsSheet, savedAt: new Date().toISOString(), done: [...done] });
+            await Actor.setValue(PROGRESS_KEY, { spreadsheetId, postsSheet, start: dateWindow?.start, end: dateWindow?.end, savedAt: new Date().toISOString(), done: [...done] });
         } catch (error) {
             logger.log(`[FBIG RESUME] could not save progress: ${errorText(error)}`);
         }
@@ -147,7 +150,9 @@ export async function runFacebookInstagramSearch({
     Actor.on('migrating', saveProgress);
 
     const serpLimiter = createLimiter(serpConcurrency);
-    const totals = { kols: 0, searches: 0, failedSearches: 0, posts: 0, profiles: 0, otherFbIg: 0, otherSites: 0 };
+    const totals = { kols: 0, searches: 0, failedSearches: 0, posts: 0, noDate: 0, outOfRange: 0, profiles: 0, otherFbIg: 0, otherSites: 0 };
+    const runAt = new Date();
+    const mdy = (day) => (day ? `${day.slice(5, 7)}/${day.slice(8, 10)}/${day.slice(0, 4)}` : '');
     const addedOn = `Added on ${new Date().toLocaleDateString('en-US')}`;
 
     const processKol = async (kol, index) => {
@@ -171,14 +176,14 @@ export async function runFacebookInstagramSearch({
         await Promise.all(queries.map(async (q) => {
             let results = [];
             try {
-                results = await serpLimiter(() => serpSearch({ query: q.query, actorId, googleLimit, countryCode, languageCode, logger }));
+                results = await serpLimiter(() => serpSearch({ query: withDateOperators(q.query, dateWindow), actorId, googleLimit, countryCode, languageCode, logger }));
                 totals.searches += 1;
             } catch (error) {
                 totals.failedSearches += 1;
                 logger.log(`[FBIG SEARCH FAILED] ${kolName} | Search ${q.number} | ${q.query} | ${errorText(error)}`);
                 return;
             }
-            logger.log(`[FBIG SEARCH] ${kolName} | Search ${q.number}: ${results.length} result(s) | ${q.query}`);
+            logger.log(`[FBIG SEARCH] ${kolName} | Search ${q.number}: ${results.length} result(s) | ${withDateOperators(q.query, dateWindow)}`);
             const label = `Search ${q.number}: ${q.query}`;
 
             for (const r of results) {
@@ -194,20 +199,32 @@ export async function runFacebookInstagramSearch({
                         if (!row.found.includes(label)) row.found.push(label);
                         continue;
                     }
+                    const shown = shownDate(r, snippet);
+                    const check = dateCheck(shown, dateWindow, runAt);
+                    if (check.status === 'OUT_OF_RANGE') {
+                        // a post, but its date is outside Start date - End date
+                        if (!rejected.has(c.url)) {
+                            rejected.set(c.url, { platform: c.platform, reason: `OUT_OF_DATE_RANGE (${mdy(check.day)})`, title, shown, found: label });
+                        }
+                        logger.log(`[FBIG REJECT] OUT_OF_DATE_RANGE ${check.day} | ${c.url}`);
+                        continue;
+                    }
                     posts.set(c.url, {
                         platform: c.platform,
                         postType: c.postType,
                         title,
                         snippet,
-                        date: shownDate(r, snippet),
+                        date: shown,
+                        day: mdy(check.day),
+                        dateStatus: check.status === 'IN_RANGE' ? 'In range' : 'Date not shown - check',
                         nameShown: nameInResult(kol, { title, snippet, url: c.url }),
                         found: [label]
                     });
-                    logger.log(`[FBIG KEEP] ${c.platform} ${c.postType} | ${c.url}`);
+                    logger.log(`[FBIG KEEP] ${c.platform} ${c.postType} | ${check.status} | ${c.url}`);
                 } else if (c.platform) {
                     // a Facebook / Instagram link that is not a post (profile, page, event, story ...)
                     if (!rejected.has(c.url)) {
-                        rejected.set(c.url, { platform: c.platform, reason: c.reason, title, found: label });
+                        rejected.set(c.url, { platform: c.platform, reason: c.reason, title, shown: '', found: label });
                     }
                     logger.log(`[FBIG REJECT] ${c.reason} | ${c.url}`);
                 } else {
@@ -219,10 +236,10 @@ export async function runFacebookInstagramSearch({
 
         const postRows = [...posts.entries()].map(([url, p]) => [
             kolId, kolName, p.platform, p.postType, p.title, String(p.snippet || '').slice(0, 500), p.date,
-            url, p.found.join(' | '), p.nameShown, addedOn
+            p.day, p.dateStatus, url, p.found.join(' | '), p.nameShown, addedOn
         ]);
         const rejectedRows = [...rejected.entries()].map(([url, r]) => [
-            kolId, kolName, r.platform, r.reason, r.title, url, r.found, addedOn
+            kolId, kolName, r.platform, r.reason, r.title, r.shown || '', url, r.found, addedOn
         ]);
         try {
             if (postRows.length) {
@@ -237,15 +254,19 @@ export async function runFacebookInstagramSearch({
         }
 
         const profiles = [...rejected.values()].filter((r) => r.reason === 'PROFILE_PAGE').length;
+        const outOfRange = [...rejected.values()].filter((r) => r.reason.startsWith('OUT_OF_DATE_RANGE')).length;
+        const noDate = [...posts.values()].filter((p) => p.dateStatus !== 'In range').length;
         totals.kols += 1;
         totals.posts += postRows.length;
+        totals.noDate += noDate;
+        totals.outOfRange += outOfRange;
         totals.profiles += profiles;
-        totals.otherFbIg += rejectedRows.length - profiles;
+        totals.otherFbIg += rejectedRows.length - profiles - outOfRange;
         totals.otherSites += other;
         logger.log(
-            `[FBIG] ${kolName || key}: ${postRows.length} post(s) kept | ` +
-            `${profiles} profile link(s) rejected | ${rejectedRows.length - profiles} other FB/IG link(s) rejected | ` +
-            `${other} other-site link(s) rejected`
+            `[FBIG] ${kolName || key}: ${postRows.length} post(s) kept (${noDate} without a shown date) | ` +
+            `${outOfRange} post(s) outside the date range | ${profiles} profile link(s) rejected | ` +
+            `${rejectedRows.length - profiles - outOfRange} other FB/IG link(s) rejected | ${other} other-site link(s) rejected`
         );
         done.add(key);
         await saveProgress();

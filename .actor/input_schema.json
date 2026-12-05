@@ -16,6 +16,20 @@
             "isSecret": true,
             "description": "The same service account key the Press Crawler uses (paste the whole JSON)."
         },
+        "startDate": {
+            "title": "Start date",
+            "type": "string",
+            "editor": "datepicker",
+            "dateType": "absolute",
+            "description": "First day of the week to search (YYYY-MM-DD). Leave Start and End empty to search the 7 days before today."
+        },
+        "endDate": {
+            "title": "End date",
+            "type": "string",
+            "editor": "datepicker",
+            "dateType": "absolute",
+            "description": "Last day of the week to search (YYYY-MM-DD). Posts dated outside Start - End are rejected."
+        },
         "inputSheet": {
             "title": "Roster tab",
             "type": "string",

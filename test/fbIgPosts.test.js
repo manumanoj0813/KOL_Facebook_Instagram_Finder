@@ -124,3 +124,43 @@ describe('nameInResult', () => {
     expect(nameInResult(kol, { title: 'Cleveland Clinic', snippet: 'New lupus clinic opens' })).toBe('No');
   });
 });
+
+import { resolveDateWindow, withDateOperators, parseShownDate, dateCheck } from '../src/fbIgPosts.js';
+
+const NOW = new Date('2026-12-05T10:00:00Z');
+const WEEK = { start: '2026-11-28', end: '2026-12-04' };
+
+describe('date range', () => {
+  it('no dates -> the 7 days before today', () => {
+    expect(JSON.stringify(resolveDateWindow('', '', NOW))).toBe(JSON.stringify({ start: '2026-11-28', end: '2026-12-04', auto: true }));
+  });
+  it('given dates are used (date picker ISO accepted)', () => {
+    expect(resolveDateWindow('2026-11-01T00:00:00.000Z', '2026-11-07', NOW).start).toBe('2026-11-01');
+  });
+  it('half-filled, reversed or bad dates stop the run', () => {
+    for (const [s, e] of [['2026-11-01', ''], ['2026-11-08', '2026-11-01'], ['01/11/2026', '07/11/2026']]) {
+      let threw = false;
+      try { resolveDateWindow(s, e, NOW); } catch { threw = true; }
+      expect(threw).toBe(true);
+    }
+  });
+  it('adds Google date operators around the week', () => {
+    expect(withDateOperators('"Jane Smith" Facebook', WEEK)).toBe('"Jane Smith" Facebook after:2026-11-27 before:2026-12-05');
+  });
+  it.each([
+    ['Dec 1, 2026', '2026-12-01'], ['1 Dec 2026', '2026-12-01'], ['2026-11-30', '2026-11-30'],
+    ['Sept 30, 2026', '2026-09-30'], ['3 days ago', '2026-12-02'], ['5 hours ago', '2026-12-05'],
+    ['yesterday', '2026-12-04'], ['2 weeks ago', '2026-11-21'], ['a week ago', '2026-11-28'], ['', '']
+  ])('reads shown date %s', (text, day) => {
+    expect(parseShownDate(text, NOW)).toBe(day);
+  });
+  it('keeps in-range, rejects out-of-range, flags no date', () => {
+    expect(dateCheck('Dec 1, 2026', WEEK, NOW).status).toBe('IN_RANGE');
+    expect(dateCheck('Nov 28, 2026', WEEK, NOW).status).toBe('IN_RANGE');
+    expect(dateCheck('Dec 4, 2026', WEEK, NOW).status).toBe('IN_RANGE');
+    expect(dateCheck('Nov 27, 2026', WEEK, NOW).status).toBe('OUT_OF_RANGE');
+    expect(dateCheck('Mar 4, 2025', WEEK, NOW).status).toBe('OUT_OF_RANGE');
+    expect(dateCheck('5 hours ago', WEEK, NOW).status).toBe('OUT_OF_RANGE');
+    expect(dateCheck('', WEEK, NOW).status).toBe('NO_DATE');
+  });
+});

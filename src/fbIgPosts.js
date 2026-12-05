@@ -339,6 +339,99 @@ export function shownDate(result, snippet = '') {
     return m ? m[1] : '';
 }
 
+/* ------------------------------------------------------------------ */
+/* DATE RANGE                                                         */
+/* ------------------------------------------------------------------ */
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
+
+const isoDay = (d) => d.toISOString().slice(0, 10);
+const addDays = (day, n) => isoDay(new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS));
+
+/**
+ * The date window of the run.
+ *   startDate + endDate given (YYYY-MM-DD) -> that window
+ *   both empty -> the 7 days before today (today - 7 ... today - 1)
+ * Throws on a half-filled or invalid window.
+ */
+export function resolveDateWindow(startDate, endDate, now = new Date()) {
+    // the Apify date picker may send "2026-11-28" or "2026-11-28T00:00:00.000Z"
+    const day = (v) => String(v || '').trim().replace(/^(\d{4}-\d{2}-\d{2})T.*$/, '$1');
+    const s = day(startDate);
+    const e = day(endDate);
+    if (!s && !e) {
+        const today = isoDay(now);
+        return { start: addDays(today, -7), end: addDays(today, -1), auto: true };
+    }
+    if (!s || !e) {
+        throw new Error('Give both Start date and End date (YYYY-MM-DD), or leave both empty for the last 7 days.');
+    }
+    if (!ISO_DAY.test(s) || !ISO_DAY.test(e) || Number.isNaN(Date.parse(s)) || Number.isNaN(Date.parse(e))) {
+        throw new Error(`Dates must be YYYY-MM-DD (got start "${s}", end "${e}").`);
+    }
+    if (s > e) {
+        throw new Error(`Start date ${s} is after End date ${e}.`);
+    }
+    return { start: s, end: e, auto: false };
+}
+
+/**
+ * Google date operators for the window. after: starts one day early so posts
+ * from the Start date itself are not lost; the shown-date check below keeps the
+ * exact window. before: is the day after the End date.
+ */
+export function withDateOperators(query, window) {
+    if (!window?.start || !window?.end) return query;
+    return `${query} after:${addDays(window.start, -1)} before:${addDays(window.end, 1)}`;
+}
+
+/**
+ * The date Google shows for a result -> YYYY-MM-DD, or '' when there is none / it cannot be read.
+ * Reads "Mar 4, 2026", "4 Mar 2026", "2026-03-04", "3 days ago", "5 hours ago", "2 weeks ago", "yesterday".
+ */
+export function parseShownDate(text, now = new Date()) {
+    const t = String(text || '').trim().toLowerCase();
+    if (!t) return '';
+    const today = Date.parse(`${isoDay(now)}T00:00:00Z`);
+    let m;
+    if ((m = t.match(/\b(\d{4})-(\d{2})-(\d{2})/))) {
+        return `${m[1]}-${m[2]}-${m[3]}`;
+    }
+    if ((m = t.match(/\b([a-z]{3,9})\.? (\d{1,2}),? (\d{4})\b/)) && MONTHS[m[1].slice(0, 3)] !== undefined) {
+        return isoDay(new Date(Date.UTC(Number(m[3]), MONTHS[m[1].slice(0, 3)], Number(m[2]))));
+    }
+    if ((m = t.match(/\b(\d{1,2}) ([a-z]{3,9})\.? (\d{4})\b/)) && MONTHS[m[2].slice(0, 3)] !== undefined) {
+        return isoDay(new Date(Date.UTC(Number(m[3]), MONTHS[m[2].slice(0, 3)], Number(m[1]))));
+    }
+    if (/\b(just now|today|\d+ (?:seconds?|secs?|minutes?|mins?|hours?|hrs?) ago)\b/.test(t)) {
+        return isoDay(new Date(today));
+    }
+    if (/\byesterday\b/.test(t)) {
+        return isoDay(new Date(today - DAY_MS));
+    }
+    if ((m = t.match(/\b(\d+|an?) (days?|weeks?|months?|years?) ago\b/))) {
+        const n = /^an?$/.test(m[1]) ? 1 : Number(m[1]);
+        const unit = m[2].replace(/s$/, '');
+        const days = unit === 'day' ? n : unit === 'week' ? n * 7 : unit === 'month' ? n * 30 : n * 365;
+        return isoDay(new Date(today - days * DAY_MS));
+    }
+    return '';
+}
+
+/**
+ * Is the post inside the window?
+ *   'IN_RANGE'      - shown date inside the window -> keep
+ *   'OUT_OF_RANGE'  - shown date outside the window -> reject
+ *   'NO_DATE'       - Google shows no readable date -> keep, flagged for QA
+ */
+export function dateCheck(shown, window, now = new Date()) {
+    const day = parseShownDate(shown, now);
+    if (!day) return { status: 'NO_DATE', day: '' };
+    return { status: day >= window.start && day <= window.end ? 'IN_RANGE' : 'OUT_OF_RANGE', day };
+}
+
 /** Yes / No: does the search result's title, snippet or link show the KOL's last name? (for QA only - never used to drop a row) */
 export function nameInResult(kol, { title = '', snippet = '', url = '' } = {}) {
     const name = plainKolName(kol);
@@ -355,6 +448,6 @@ export const FBIG_SHEET = 'Facebook_Instagram';
 export const FBIG_REJECTED_SHEET = 'Facebook_Instagram_Rejected';
 export const FBIG_HEADERS = [
     'KOL_ID', 'KOL_Name', 'Platform', 'Post type', 'Title', 'Snippet', 'Date (as shown in search)',
-    'URL', 'Found by search', 'Name in search result', 'Added on'
+    'Date (MM/DD/YYYY)', 'Date check', 'URL', 'Found by search', 'Name in search result', 'Added on'
 ];
-export const FBIG_REJECTED_HEADERS = ['KOL_ID', 'KOL_Name', 'Platform', 'Reason', 'Title', 'URL', 'Found by search', 'Added on'];
+export const FBIG_REJECTED_HEADERS = ['KOL_ID', 'KOL_Name', 'Platform', 'Reason', 'Title', 'Date (as shown in search)', 'URL', 'Found by search', 'Added on'];

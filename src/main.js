@@ -12,7 +12,7 @@
 import { Actor } from 'apify';
 import { createSheetsClient, readSheetValues, rosterToKols } from './sheets.js';
 import { runFacebookInstagramSearch } from './fbIgSearch.js';
-import { FBIG_SHEET } from './fbIgPosts.js';
+import { FBIG_SHEET, resolveDateWindow } from './fbIgPosts.js';
 
 const errorText = (e) => String(e?.message || e || 'unknown error');
 const clampInt = (v, def, min, max) => Math.min(max, Math.max(min, Math.floor(Number(v)) || def));
@@ -45,12 +45,15 @@ try {
     const KOL_CONCURRENCY = clampInt(input.kolConcurrency, 2, 1, 10);
     const KOL_LIMIT = Math.max(0, Math.floor(Number(input.kolLimit) || 0));
 
+    const DATE_WINDOW = resolveDateWindow(input.startDate, input.endDate);
+
     if (!SPREADSHEET_ID) throw new Error('spreadsheetId is required.');
     if (!SERVICE_ACCOUNT_JSON) throw new Error('serviceAccountJson is required (the Google service account key).');
 
     console.log('============================================================');
     console.log('NOTIFYME FACEBOOK / INSTAGRAM POSTS');
     console.log('============================================================');
+    console.log(`Date range: ${DATE_WINDOW.start} -> ${DATE_WINDOW.end}${DATE_WINDOW.auto ? ' (no dates given: the last 7 days)' : ''}`);
     console.log(`Roster tab: ${INPUT_SHEET}`);
     console.log(`Posts tab: ${POSTS_SHEET} | rejected tab: ${REJECTED_SHEET}`);
     console.log(`Google actor: ${GOOGLE_ACTOR_ID} | results per search: ${RESULTS_PER_SEARCH} | ${COUNTRY_CODE}/${LANGUAGE_CODE}`);
@@ -79,17 +82,19 @@ try {
         languageCode: LANGUAGE_CODE,
         serpConcurrency: SERP_CONCURRENCY,
         kolConcurrency: KOL_CONCURRENCY,
-        keepPrevious: input.keepPreviousResults === true
+        keepPrevious: input.keepPreviousResults === true,
+        dateWindow: DATE_WINDOW
     });
 
     console.log('============================================================');
     console.log(
         `DONE | KOLs: ${totals.kols} | searches: ${totals.searches} (failed: ${totals.failedSearches}) | ` +
-        `posts kept: ${totals.posts} | profile links rejected: ${totals.profiles} | ` +
+        `posts kept: ${totals.posts} (${totals.noDate} without a shown date) | posts outside ${DATE_WINDOW.start}..${DATE_WINDOW.end}: ${totals.outOfRange} | ` +
+        `profile links rejected: ${totals.profiles} | ` +
         `other FB/IG links rejected: ${totals.otherFbIg} | other-site links rejected: ${totals.otherSites}`
     );
     console.log('============================================================');
-    await Actor.setStatusMessage(`Done: ${totals.posts} Facebook/Instagram post link(s) for ${totals.kols} KOL(s)`);
+    await Actor.setStatusMessage(`Done (${DATE_WINDOW.start} to ${DATE_WINDOW.end}): ${totals.posts} Facebook/Instagram post link(s) for ${totals.kols} KOL(s)`);
 
     if (totals.searches === 0 && totals.failedSearches > 0) {
         throw new Error('Every search failed - see the [FBIG SEARCH FAILED] lines.');
