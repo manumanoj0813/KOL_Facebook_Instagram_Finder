@@ -30,7 +30,7 @@ export function plainKolName(kol) {
     if (!name && (first || last)) {
         name = `${first} ${last}`.trim();
     }
-    name = name.replace(/["“”]/g, '').replace(/\s+/g, ' ').trim();
+    name = name.replace(/["\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim();
     name = name.replace(/^(?:dr|doctor|prof|professor)\.?\s+/i, '');
     let previous = '';
     while (name && name !== previous) {
@@ -335,7 +335,7 @@ export function shownDate(result, snippet = '') {
     if (raw) {
         return raw;
     }
-    const m = String(snippet || '').match(/^\s*((?:[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4})|(?:\d{1,2} [A-Z][a-z]{2,8} \d{4})|(?:\d+ (?:hours?|days?|weeks?|months?|years?) ago))\s*[·—–-]/);
+    const m = String(snippet || '').match(/^\s*((?:[A-Z][a-z]{2,8}\.? \d{1,2}, \d{4})|(?:\d{1,2} [A-Z][a-z]{2,8} \d{4})|(?:\d+ (?:hours?|days?|weeks?|months?|years?) ago))\s*[\u00b7\u2014\u2013-]/);
     return m ? m[1] : '';
 }
 
@@ -346,7 +346,7 @@ export function nameInResult(kol, { title = '', snippet = '', url = '' } = {}) {
     if (!last) {
         return 'No';
     }
-    const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const hay = `${fold(title)} ${fold(snippet)} ${fold(decodeURIComponent(String(url || '')))}`;
     return hay.includes(fold(last)) ? 'Yes' : 'No';
 }
