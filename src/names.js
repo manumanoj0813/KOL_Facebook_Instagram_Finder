@@ -35,7 +35,8 @@ const CREDENTIALS =
 
 /** No quotes, no "Dr." in front, no MD / PhD ... at the end, single spaces. */
 export function cleanName(value) {
-    let name = String(value || '').replace(/["\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim();
+    // "Ronald (Ron) Maurice" -> "Ronald Maurice": a bracketed nickname is not part of the written name
+    let name = String(value || '').replace(/\s*[(\[][^)\]]*[)\]]\s*/g, ' ').replace(/["\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim();
     name = name.replace(/^(?:dr|doctor|prof|professor)\.?\s+/i, '');
     let previous = '';
     while (name && name !== previous) {
@@ -75,6 +76,12 @@ export function nameForms(kol) {
         if (middle) add(`${first} ${middle.length === 1 ? `${middle}.` : middle} ${last}`);
     }
     for (const n of [kol?.name1, kol?.name2, kol?.name3]) add(n);
+    // a nickname written in the roster in brackets: "Ronald (Ron) Bernardin" -> "Ron Bernardin"
+    if (last) {
+        for (const source of [kol?.name, kol?.firstName]) {
+            for (const m of String(source || '').matchAll(/[(\[]([A-Za-z][A-Za-z.' -]{0,20})[)\]]/g)) add(`${m[1].trim()} ${last}`);
+        }
+    }
     const regular = out.length;
     if (first && last) {
         for (const other of otherFirstNames(first)) add(`${cap(other)} ${last}`);

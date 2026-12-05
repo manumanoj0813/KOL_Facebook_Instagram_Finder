@@ -46,37 +46,99 @@ function createLimiter(max) {
     });
 }
 
-/** One Google search through the SERP actor -> raw result objects. */
-async function serpSearch({ query, actorId, googleLimit, countryCode, languageCode, logger }) {
-    const limit = String(googleLimit).trim().toLowerCase() === 'all'
-        ? 'all'
-        : String(Math.max(10, Math.round(Number(googleLimit) || 100)));
-    const actorInput = {
+/*
+ * The search actor refused because of the Apify plan / credit (e.g. "Free tier limit reached
+ * (100 searches). An Apify paid plan is required to continue"). Retrying cannot help, so the
+ * whole run stops with this message instead of running every search for nothing.
+ */
+const QUOTA = /free tier limit|paid plan is required|upgrade (?:your|to a) (?:paid )?plan|monthly usage (?:hard )?limit|usage limit (?:reached|exceeded)|insufficient (?:credit|funds|balance)|not enough (?:credit|usage)|exceeded? (?:the |your )?(?:monthly|plan|free) (?:limit|quota|credit)/i;
+
+export class SerpQuotaError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'SerpQuotaError';
+    }
+}
+
+const isOfficialGoogleActor = (actorId) => /^apify[/~]google-search-scraper$/i.test(String(actorId || '').trim());
+
+/** The search actor's input: scraperlink/google-search-results-serp-scraper (default) or apify/google-search-scraper. */
+function serpInput({ actorId, query, googleLimit, countryCode, languageCode }) {
+    const all = String(googleLimit).trim().toLowerCase() === 'all';
+    const n = Math.max(10, Math.round(Number(googleLimit) || 100));
+    if (isOfficialGoogleActor(actorId)) {
+        return {
+            queries: query,
+            resultsPerPage: all ? 100 : Math.min(100, n),
+            maxPagesPerQuery: all ? 3 : Math.max(1, Math.ceil(n / 100)),
+            countryCode: String(countryCode || 'US').toLowerCase(),
+            languageCode: String(languageCode || 'en').toLowerCase(),
+            mobileResults: false,
+            saveHtml: false,
+            saveHtmlToKeyValueStore: false,
+            includeUnfilteredResults: false
+        };
+    }
+    return {
         keyword: query,
         include_merged: false,
-        limit,
+        limit: all ? 'all' : String(n),
         start: 0,
         page: 1,
         country: countryCode || 'US',
         gl: countryCode || 'US',
         hl: languageCode || 'en'
     };
+}
+
+/** One Google search through the SERP actor -> raw result objects. */
+async function serpSearch({ query, actorId, googleLimit, countryCode, languageCode, logger }) {
+    const actorInput = serpInput({ actorId, query, googleLimit, countryCode, languageCode });
 
     let lastError;
     for (let attempt = 1; attempt <= 6; attempt += 1) {
         try {
-            const run = await Actor.call(actorId, actorInput);
+            let run;
+            try {
+                // log: null - the search actor's own log is not copied into this log ("Logging is too fast")
+                run = await Actor.call(actorId, actorInput, { log: null });
+            } catch (error) {
+                if (QUOTA.test(errorText(error))) throw new SerpQuotaError(errorText(error));
+                throw error;
+            }
             if (!run?.defaultDatasetId) {
                 throw new Error('no dataset returned');
             }
+            if (run.status && run.status !== 'SUCCEEDED') {
+                const msg = `search actor run ${run.status}${run.statusMessage ? `: ${run.statusMessage}` : ''}`;
+                if (QUOTA.test(msg)) throw new SerpQuotaError(msg);
+                throw new Error(msg);
+            }
             const data = await (await Actor.openDataset(run.defaultDatasetId)).getData({ clean: false });
             const items = data.items || [];
+            const itemText = JSON.stringify(items).slice(0, 20000);
+            if (QUOTA.test(itemText)) {
+                throw new SerpQuotaError((itemText.match(QUOTA) || [''])[0]);
+            }
             const limited = items.find((i) => /rate limit|concurrent runs/i.test(String(i?.error || '')));
             if (limited) {
                 throw new Error(`SERP_RATE_LIMIT: ${limited.error}`);
             }
-            return extractResults(items);
+            const results = extractResults(items);
+            if (!results.length) {
+                // no results: the actor may have written a plan / credit refusal only to its log
+                try {
+                    const runLog = String((await Actor.apifyClient.log(run.id).get()) || '');
+                    const hit = runLog.split('\n').find((line) => QUOTA.test(line));
+                    if (hit) throw new SerpQuotaError(hit.replace(/^\S+\s+/, '').trim());
+                } catch (error) {
+                    if (error instanceof SerpQuotaError) throw error;
+                    /* log not readable - treat as a real "0 results" */
+                }
+            }
+            return results;
         } catch (error) {
+            if (error instanceof SerpQuotaError) throw error;
             lastError = error;
             const rateLimited = /SERP_RATE_LIMIT/.test(errorText(error));
             if (!rateLimited && attempt >= 2) {
@@ -157,6 +219,7 @@ export async function runFacebookInstagramSearch({
     const serpLimiter = createLimiter(serpConcurrency);
     const totals = { kols: 0, searches: 0, failedSearches: 0, posts: 0, noDate: 0, outOfRange: 0, verified: 0, lastNameOnly: 0, notOpened: 0, nameNotInPost: 0, profiles: 0, otherFbIg: 0, otherSites: 0 };
     const pageLimiter = createLimiter(pageConcurrency);
+    let quotaStop = null;   // set when the search actor refuses (plan / credit) - the run stops
     const runAt = new Date();
     const mdy = (day) => (day ? `${day.slice(5, 7)}/${day.slice(8, 10)}/${day.slice(0, 4)}` : '');
     const addedOn = `Added on ${new Date().toLocaleDateString('en-US')}`;
@@ -183,9 +246,19 @@ export async function runFacebookInstagramSearch({
         await Promise.all(queries.map(async (q) => {
             let results = [];
             try {
-                results = await serpLimiter(() => serpSearch({ query: withDateOperators(q.query, dateWindow), actorId, googleLimit, countryCode, languageCode, logger }));
+                results = await serpLimiter(() => {
+                    if (quotaStop) throw quotaStop;
+                    return serpSearch({ query: withDateOperators(q.query, dateWindow), actorId, googleLimit, countryCode, languageCode, logger });
+                });
                 totals.searches += 1;
             } catch (error) {
+                if (error instanceof SerpQuotaError) {
+                    if (!quotaStop) {
+                        quotaStop = error;
+                        logger.log(`[FBIG STOP] the search actor refused: ${errorText(error)}`);
+                    }
+                    return;
+                }
                 totals.failedSearches += 1;
                 logger.log(`[FBIG SEARCH FAILED] ${kolName} | Search ${q.number} | ${q.query} | ${errorText(error)}`);
                 return;
@@ -239,6 +312,10 @@ export async function runFacebookInstagramSearch({
                 }
             }
         }));
+
+        if (quotaStop) {
+            throw quotaStop;   // this KOL is not finished - it is searched again in the next run
+        }
 
         /*
          * Open every post and check the KOL's name (roster) in the post itself.
@@ -327,16 +404,29 @@ export async function runFacebookInstagramSearch({
     // a few KOLs at a time; the SERP limiter caps the searches across all of them
     const queue = kols.map((kol, i) => [kol, i]);
     const workers = Array.from({ length: Math.max(1, Math.min(kolConcurrency, queue.length)) }, async () => {
-        while (queue.length) {
+        while (queue.length && !quotaStop) {
             const [kol, i] = queue.shift();
             try {
                 await processKol(kol, i);
             } catch (error) {
+                if (error instanceof SerpQuotaError) break;
                 logger.log(`[FBIG] KOL ${kol?.name || i + 1} failed: ${errorText(error)}`);
             }
         }
     });
     await Promise.all(workers);
+
+    if (quotaStop) {
+        // keep the progress: a new run with the same sheet and dates skips the KOLs already finished
+        await saveProgress();
+        throw new SerpQuotaError(
+            `The Google search actor (${actorId}) refused to search: "${errorText(quotaStop)}". ` +
+            `${done.size} of ${kols.length} KOL(s) were finished before it stopped. ` +
+            'Your Apify plan / credit for that actor is used up - upgrade the plan, run this actor from the Apify ' +
+            'account the press crawler uses, or set "Google SERP actor" to apify/google-search-scraper. ' +
+            'Then start again with the same sheet and dates: finished KOLs are skipped.'
+        );
+    }
 
     // finished: the next run is a fresh run
     try {

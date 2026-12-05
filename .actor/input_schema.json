@@ -145,7 +145,7 @@
             "type": "string",
             "editor": "textfield",
             "default": "scraperlink/google-search-results-serp-scraper",
-            "description": "The Apify actor that runs the Google searches. Leave as it is unless you use another SERP actor."
+            "description": "The Apify actor that runs the Google searches: scraperlink/google-search-results-serp-scraper (default, needs a paid Apify plan after 100 searches) or apify/google-search-scraper (Apify's own, paid per result from your Apify credit)."
         }
     },
     "required": [

@@ -196,3 +196,16 @@ describe('auto search strings', () => {
     expect(buildFbIgQueries(row).map((x) => x.number).join(',')).toBe(Array.from({ length: q.length }, (_, i) => i + 1).join(','));
   });
 });
+
+describe('bracketed nicknames in the roster', () => {
+  const ron = { name: 'Ronald (Ron) Maurice Bernardin III', firstName: 'Ronald (Ron)', lastName: 'Bernardin' };
+  const q = buildFbIgQueries(ron).map((x) => x.query);
+  it('no brackets inside the quoted name', () => {
+    expect(q.some((x) => x.includes('('))).toBe(false);
+    expect(q[0]).toBe('"Ronald Maurice Bernardin" Facebook');
+  });
+  it('the bracketed nickname becomes a name variant', () => {
+    expect(q.includes('"Ronald Bernardin" Facebook')).toBe(true);
+    expect(q.includes('"Ron Bernardin" Instagram')).toBe(true);
+  });
+});
