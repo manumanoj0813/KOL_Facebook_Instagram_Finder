@@ -54,13 +54,15 @@
             "title": "Google country",
             "type": "string",
             "editor": "textfield",
-            "default": "US"
+            "default": "US",
+            "description": "Two-letter country code for Google results (US, GB, IN ...)."
         },
         "languageCode": {
             "title": "Google language",
             "type": "string",
             "editor": "textfield",
-            "default": "en"
+            "default": "en",
+            "description": "Language code for Google results (en, de, fr ...)."
         },
         "serpConcurrency": {
             "title": "Searches at the same time",
@@ -75,14 +77,19 @@
             "type": "integer",
             "default": 2,
             "minimum": 1,
-            "maximum": 10
+            "maximum": 10,
+            "description": "How many KOLs are processed at the same time."
         },
         "googleActorId": {
             "title": "Google SERP actor",
             "type": "string",
             "editor": "textfield",
-            "default": "scraperlink/google-search-results-serp-scraper"
+            "default": "scraperlink/google-search-results-serp-scraper",
+            "description": "The Apify actor that runs the Google searches. Leave as it is unless you use another SERP actor."
         }
     },
-    "required": ["spreadsheetId", "serviceAccountJson"]
+    "required": [
+        "spreadsheetId",
+        "serviceAccountJson"
+    ]
 }
